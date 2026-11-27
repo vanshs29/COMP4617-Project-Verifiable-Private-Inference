@@ -1,0 +1,206 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Querier</title>
+  <link rel="stylesheet" href="/shared/style.css" />
+</head>
+<body>
+  <header>
+    <span class="role-badge role-v">QUERIER</span>
+    <h1>Requests inference &amp; runs the full verifier checklist</h1>
+  </header>
+  <main>
+    <div class="panel">
+      <h2>This process</h2>
+      <div class="kv">
+        <div class="k">Verifier id</div><div class="v" id="s-verifier">…</div>
+        <div class="k">Session id (this browser)</div><div class="v" id="s-session">default</div>
+      </div>
+      <button onclick="newSession()">Open new browser session</button>
+      <p style="font-size:11.5px;color:#6b7280">
+        <b>Verifier id</b> is this Querier <i>process's</i> own stable identity
+        (set at launch, e.g. via <code>manage.py launch-querier</code>) — it's
+        what the Data Holder's equivocation toggle and the "Compare two
+        verifiers" box below key on. <b>Session id</b> is just this browser
+        tab's own local cache within this one process, unrelated to
+        equivocation.
+      </p>
+
+      <h2 style="margin-top:18px">Run a query</h2>
+      <input type="number" id="pid" placeholder="passenger id (e.g. 1)" value="1" />
+      <button onclick="runQuery()">Run query</button>
+      <button onclick="runAudit()">Audit log only</button>
+
+      <div id="result"></div>
+
+      <div class="attack-box" style="border-color:#c7cfe8;background:#f1f3fa;margin-top:18px">
+        <h3 style="color:#3b4a8c">Auditor — compare two verifiers (equivocation / A1)</h3>
+        <p style="font-size:11.5px;color:#6b7486;margin:0 0 8px 0">
+          Neither a single verifier's query nor its own "Audit log only"
+          action can ever catch a split view by itself — each branch is
+          internally self-consistent. This fetches what two named verifiers
+          (normally two separate Querier processes — see
+          <code>manage.py launch-querier</code>) are each being shown right
+          now and compares them side by side, the only place a fork becomes
+          visible at all. Paste in this process's own verifier id (shown
+          above) as one side, and a second Querier process's verifier id as
+          the other. If the Data Holder's fork toggle is armed, use each
+          verifier's own "Audit log only" button (not "Run query" on the
+          diverging passenger) to see each branch's own, self-consistent
+          view before comparing.
+        </p>
+        <input type="text" id="cmp-verifier-a" placeholder="verifier A id, e.g. querier-8103" />
+        <input type="text" id="cmp-verifier-b" placeholder="verifier B id, e.g. querier-8104" />
+        <button class="secondary" onclick="compareVerifiers()">Compare</button>
+        <div id="cmp-result"></div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-header-row">
+        <div class="tabbar" id="tabs" style="border-bottom:none;margin-bottom:0">
+          <div class="tab active" data-tab="log">Live log</div>
+          <div class="tab" data-tab="record">Public record</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px">
+          <label class="inline-toggle" id="tech-toggle-wrap"><input type="checkbox" id="tech-toggle" /> Technical view</label>
+          <button class="small secondary" id="clear-log-btn" onclick="clearLog()">Clear log</button>
+          <button class="small secondary" id="refresh-record-btn" onclick="refreshKnown()" style="display:none">Refresh</button>
+        </div>
+      </div>
+
+      <div class="tab-panel active" data-tab-panel="log">
+        <div id="log"></div>
+      </div>
+
+      <div class="tab-panel" data-tab-panel="record">
+        <div class="kv" id="known-sth">
+          <div class="k">Cached STH size</div><div class="v" id="k-size">none yet</div>
+          <div class="k">Cached root</div><div class="v" id="k-root">—</div>
+        </div>
+        <p style="font-size:12px;color:#6b7486;margin:8px 0">
+          This is NOT a copy of the Data Holder's whole log — it's only the
+          ids this session has actually queried and verified for itself, plus
+          the one STH it has cached for consistency checks. Ask the Data
+          Holder directly (its own "Public record" tab) to see the whole log.
+        </p>
+        <div style="max-height:calc(100vh - 290px);overflow-y:auto;margin-top:8px">
+          <table class="record-table">
+            <thead><tr><th>id</th><th>version</th><th>commitment</th><th>prediction</th></tr></thead>
+            <tbody id="known-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+  <script src="/shared/live_log.js"></script>
+  <script>
+    let sessionId = localStorage.getItem("querier_session") || null;
+    let lastResult = null, lastResultKind = null;
+    if (sessionId) document.getElementById("s-session").textContent = sessionId;
+
+    async function loadVerifierId() {
+      const { data } = await getJson("/health");
+      document.getElementById("s-verifier").textContent = data.verifier_id;
+    }
+    loadVerifierId();
+
+    async function newSession() {
+      const { data } = await postJson("/session/new");
+      sessionId = data.session_id;
+      localStorage.setItem("querier_session", sessionId);
+      document.getElementById("s-session").textContent = sessionId;
+    }
+
+    function renderResult(d, kind) {
+      lastResult = d;
+      lastResultKind = kind;
+      const box = document.createElement("div");
+      box.className = "result-box " + (d.accepted || d.consistent ? "result-ok" : "result-fail");
+      let html = "";
+      if (kind === "query") {
+        html += `<b>${d.accepted ? "✓ ACCEPTED" : "✗ REJECTED"}</b>`;
+        if (d.accepted) {
+          html += `<div class="kv"><div class="k">Prediction</div><div class="v">${d.prediction.toFixed(4)}</div>
+            <div class="k">Version</div><div class="v">${d.epoch}</div></div>`;
+        } else {
+          html += `<div style="margin-top:6px;color:#b91c1c">${d.reason}</div>`;
+        }
+        html += "<div style='margin-top:10px;font-size:12px;color:#6b7280'>Checklist steps:</div>";
+        for (const s of d.steps) {
+          const mark = s.ok === true ? "✓" : s.ok === false ? "✗" : "·";
+          const text = __technicalView ? (s.technical || s.simple) : s.simple;
+          html += `<div style="font-size:12px;margin:3px 0"><b>${mark}</b> [${s.host}] ${escapeHtml(text)}</div>`;
+        }
+      } else {
+        html += `<b>${d.consistent ? "✓ CONSISTENT" : "✗ INCONSISTENT — possible equivocation"}</b>`;
+        html += `<div class="kv"><div class="k">Fresh STH size</div><div class="v">${d.fresh ? d.fresh.size : d.sth.size}</div></div>`;
+      }
+      box.innerHTML = html;
+      const result = document.getElementById("result");
+      result.innerHTML = "";
+      result.appendChild(box);
+    }
+
+    document.addEventListener("technicalViewChanged", () => {
+      if (lastResult) renderResult(lastResult, lastResultKind);
+    });
+
+    async function runQuery() {
+      const pid = document.getElementById("pid").value;
+      const url = "/query/" + pid + (sessionId ? "?session_id=" + sessionId : "");
+      const { data } = await postJson(url);
+      renderResult(data, "query");
+      refreshKnown();
+    }
+
+    async function runAudit() {
+      const url = "/audit" + (sessionId ? "?session_id=" + sessionId : "");
+      const { data } = await postJson(url);
+      renderResult(data, "audit");
+      refreshKnown();
+    }
+
+    async function refreshKnown() {
+      const url = "/known" + (sessionId ? "?session_id=" + sessionId : "");
+      const { data } = await getJson(url);
+      document.getElementById("k-size").textContent = data.cached_sth ? data.cached_sth.size : "none yet";
+      document.getElementById("k-root").textContent = data.cached_sth ? data.cached_sth.root.slice(0, 28) + "..." : "—";
+      const rows = document.getElementById("known-rows");
+      rows.innerHTML = "";
+      for (const e of data.known_ids) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td>${e.id}</td><td>${e.epoch}</td><td>${e.commitment.slice(0, 18)}...</td><td>${e.prediction.toFixed(4)}</td>`;
+        rows.appendChild(tr);
+      }
+    }
+
+    async function compareVerifiers() {
+      const va = document.getElementById("cmp-verifier-a").value.trim();
+      const vb = document.getElementById("cmp-verifier-b").value.trim();
+      if (!va || !vb) return;
+      const { data } = await getJson(`/audit/compare_verifiers?verifier_a=${encodeURIComponent(va)}&verifier_b=${encodeURIComponent(vb)}`);
+      const el = document.getElementById("cmp-result");
+      const a = data.verifier_a.sth, b = data.verifier_b.sth;
+      el.innerHTML = `
+        <div style="margin-top:8px;font-weight:600;color:${data.forked ? "#bd2370" : "#1a8a4c"}">
+          ${data.forked ? "✗ FORK DETECTED — same size, different content" : "✓ no fork detected"}
+        </div>
+        <div class="kv" style="margin-top:6px">
+          <div class="k">Verifier A size / root</div><div class="v">${a.size} / ${a.root.slice(0, 20)}...</div>
+          <div class="k">Verifier B size / root</div><div class="v">${b.size} / ${b.root.slice(0, 20)}...</div>
+        </div>`;
+    }
+
+    connectLiveLog("log");
+    initTechnicalToggle("tech-toggle");
+    initTabs("tabs", (target) => {
+      const isRecord = target === "record";
+      document.getElementById("tech-toggle-wrap").style.display = isRecord ? "none" : "flex";
+      document.getElementById("clear-log-btn").style.display = isRecord ? "none" : "inline-block";
+      document.getElementById("refresh-record-btn").style.display = isRecord ? "inline-block" : "none";
+      if (isRecord) refreshKnown();
+    });
+  </script>
+</body>
+</html>

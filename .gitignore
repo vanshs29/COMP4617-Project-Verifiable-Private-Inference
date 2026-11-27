@@ -1,0 +1,14 @@
+# manage.py's pid files and process logs -- local-only, regenerated on every run
+.run/
+
+# Python
+__pycache__/
+*.pyc
+
+# Scratch files written during live demo runs (witnesses, proofs, inputs)
+_scratch/
+
+# Large proving keys (~1.4GB each) -- regenerate locally with
+# model/train_model.py before running the demo; see PROTOTYPE-DESIGN.md
+artifacts/pk.key
+artifacts/rogue_pk.key

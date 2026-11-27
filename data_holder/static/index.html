@@ -1,0 +1,281 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Data Holder</title>
+  <link rel="stylesheet" href="/shared/style.css" />
+</head>
+<body>
+  <header>
+    <span class="role-badge role-dh">DATA HOLDER</span>
+    <h1>Owns the Titanic records · maintains the public registry log</h1>
+  </header>
+  <main>
+    <div class="panel">
+      <h2>Status</h2>
+      <div class="kv" id="status">
+        <div class="k">Passengers</div><div class="v" id="s-count">…</div>
+        <div class="k">Log size</div><div class="v" id="s-logsize">…</div>
+        <div class="k">Signing pubkey</div><div class="v" id="s-pubkey">…</div>
+      </div>
+      <h2 style="margin-top:18px">What this process does</h2>
+      <p style="font-size:12.5px;color:#6b7486;line-height:1.5">
+        Serves raw features to the Model Owner only, over an internal-key
+        endpoint, and publishes a signed per-record commitment into its
+        append-only Merkle log. The Querier reads this log directly — it is
+        never handed a registry entry by anyone else.
+      </p>
+      <button onclick="refreshStatus()">Refresh status</button>
+
+      <div class="attack-box">
+        <h3>Attack toggle — serve wrong index (G5)</h3>
+        <p style="font-size:11.5px;color:#6b7486;margin:0 0 8px 0">
+          Arms the <em>next</em> feature request for any passenger to actually
+          be served a different passenger's data instead. One-shot — disarms
+          itself right after. Nothing here announces the swap to anyone; the
+          Querier has to catch it on its own from the resulting commitment
+          mismatch.
+        </p>
+        <input type="number" id="wi-target" placeholder="serve this id's data instead" />
+        <button class="danger" onclick="armWrongIndex()">Arm</button>
+        <button class="secondary small" onclick="disarmWrongIndex()">Disarm</button>
+        <div class="attack-status" id="wi-status">not armed</div>
+      </div>
+
+      <div class="attack-box">
+        <h3>Attack toggle — stale replay (A3 / freshness)</h3>
+        <p style="font-size:11.5px;color:#6b7486;margin:0 0 8px 0">
+          Arming this immediately bumps the target passenger to a genuinely
+          new, logged version — then arms the <em>next</em> request
+          specifically for that passenger to instead be served the
+          superseded old version. One-shot.
+        </p>
+        <input type="number" id="sr-target" placeholder="passenger id to bump + stale-replay" />
+        <button class="danger" onclick="armStaleReplay()">Arm (bump + replay old)</button>
+        <button class="secondary small" onclick="disarmStaleReplay()">Disarm</button>
+        <div class="attack-status" id="sr-status">not armed</div>
+      </div>
+
+      <div class="attack-box">
+        <h3>Attack toggle — equivocation / split view (A1)</h3>
+        <p style="font-size:11.5px;color:#6b7486;margin:0 0 8px 0">
+          Forks the log right now into two branches, signed with the same
+          key, that diverge by one entry for the target passenger. Verifier
+          A (and anyone unrecognized) keeps seeing the original branch;
+          verifier B is shown the diverging one. Persists until disarmed —
+          neither verifier's own checklist can ever catch this alone; only
+          comparing both side by side (the "Compare two verifiers" action on
+          any Querier) surfaces it. Each verifier ID below should be a real
+          Querier process's own identity, shown on that process's own page —
+          normally two separate Querier instances
+          (<code>manage.py launch-querier --port ...</code>), not one
+          process's browser sessions. Demo tip: drive this with each
+          verifier's "Audit log only" button, not "Run query" on the
+          diverging passenger itself — a real prediction's commitment only
+          ever matches one branch's story, which would reject for an
+          unrelated reason and muddy the point.
+        </p>
+        <input type="number" id="fk-pid" placeholder="passenger id to diverge" />
+        <input type="text" id="fk-verifier-a" placeholder="verifier A id, e.g. querier-8103 (sees original branch)" />
+        <input type="text" id="fk-verifier-b" placeholder="verifier B id, e.g. querier-8104 (sees diverging branch)" />
+        <button class="danger" onclick="armForkLog()">Fork now</button>
+        <button class="secondary small" onclick="disarmForkLog()">Disarm (merge back)</button>
+        <div class="attack-status" id="fk-status">not armed</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header-row">
+        <div class="tabbar" id="tabs" style="border-bottom:none;margin-bottom:0">
+          <div class="tab active" data-tab="log">Live log</div>
+          <div class="tab" data-tab="record">Public record</div>
+          <div class="tab" data-tab="private">Private features</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px">
+          <label class="inline-toggle" id="tech-toggle-wrap"><input type="checkbox" id="tech-toggle" /> Technical view</label>
+          <button class="small secondary" id="clear-log-btn" onclick="clearLog()">Clear log</button>
+          <button class="small secondary" id="refresh-record-btn" onclick="refreshRecord()" style="display:none">Refresh</button>
+          <button class="small secondary" id="refresh-private-btn" onclick="refreshPrivate()" style="display:none">Refresh</button>
+        </div>
+      </div>
+
+      <div class="tab-panel active" data-tab-panel="log">
+        <div id="log"></div>
+      </div>
+
+      <div class="tab-panel" data-tab-panel="record">
+        <div class="kv" id="record-sth">
+          <div class="k">Log size</div><div class="v" id="r-size">…</div>
+          <div class="k">Current root</div><div class="v" id="r-root">…</div>
+        </div>
+        <p style="font-size:12px;color:#6b7486;margin:8px 0">
+          Everything below is public by design — a commitment, not the raw
+          record. Newest entries first.
+        </p>
+        <div style="max-height:calc(100vh - 290px);overflow-y:auto;margin-top:8px">
+          <table class="record-table">
+            <thead><tr><th>index</th><th>id</th><th>version</th><th>commitment</th><th>time</th></tr></thead>
+            <tbody id="record-rows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="tab-panel" data-tab-panel="private">
+        <div class="private-banner">
+          This is the actual private dataset — shown here only so the
+          privacy guarantee is visible, not just asserted. In the real
+          protocol this never crosses a wire to anyone except the Model
+          Owner, and then only one row at a time, on request.
+        </div>
+        <div style="max-height:calc(100vh - 260px);overflow-y:auto">
+          <table class="record-table private">
+            <thead><tr><th>id</th><th>name</th><th>class</th><th>sex</th><th>age</th><th>sibsp</th><th>parch</th><th>fare</th><th>survived</th><th>version</th></tr></thead>
+            <tbody id="private-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+  <script src="/shared/live_log.js"></script>
+  <script>
+    async function refreshStatus() {
+      const { data } = await getJson("/health");
+      document.getElementById("s-count").textContent = data.num_passengers;
+      document.getElementById("s-logsize").textContent = data.log_size;
+      const pk = await getJson("/log/pubkey");
+      document.getElementById("s-pubkey").textContent = pk.data.pubkey.slice(0, 24) + "...";
+    }
+
+    async function refreshRecord() {
+      const sth = await getJson("/sth");
+      document.getElementById("r-size").textContent = sth.data.size;
+      document.getElementById("r-root").textContent = sth.data.root.slice(0, 28) + "...";
+
+      const { data } = await getJson("/log/entries?limit=" + sth.data.size);
+      const rows = document.getElementById("record-rows");
+      rows.innerHTML = "";
+      for (const e of data.entries) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td>${e.index}</td><td>${e.id}</td><td>${e.epoch}</td>
+          <td>${e.commitment.slice(0, 18)}...</td><td>${e.time.slice(0, 19).replace("T", " ")}</td>`;
+        rows.appendChild(tr);
+      }
+    }
+
+    async function refreshPrivate() {
+      const { data } = await getJson("/private/features?limit=1000");
+      const rows = document.getElementById("private-rows");
+      rows.innerHTML = "";
+      for (const r of data.rows) {
+        const f = r.raw_fields;
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td>${r.id}</td><td>${f.name}</td><td>${f.pclass}</td><td>${f.sex}</td>
+          <td>${f.age}</td><td>${f.sibsp}</td><td>${f.parch}</td><td>${f.fare}</td>
+          <td>${r.label_survived ? "yes" : "no"}</td><td>${r.current_epoch}</td>`;
+        rows.appendChild(tr);
+      }
+    }
+
+    async function armWrongIndex() {
+      const target = document.getElementById("wi-target").value;
+      if (!target) return;
+      const { ok, data } = await postJson(`/toggle/wrong_index?enabled=true&target_pid=${target}`);
+      if (!ok) { alert(data && data.detail ? data.detail : "failed to arm toggle"); return; }
+      refreshToggles();
+    }
+
+    async function disarmWrongIndex() {
+      await postJson("/toggle/wrong_index?enabled=false");
+      refreshToggles();
+    }
+
+    async function refreshToggles() {
+      const { data } = await getJson("/toggle/wrong_index");
+      const el = document.getElementById("wi-status");
+      if (data.enabled) {
+        el.textContent = `ARMED — next request will be served passenger ${data.target_pid}'s data instead.`;
+        el.classList.add("armed");
+      } else {
+        el.textContent = "not armed";
+        el.classList.remove("armed");
+      }
+    }
+
+    async function armStaleReplay() {
+      const target = document.getElementById("sr-target").value;
+      if (!target) return;
+      const { ok, data } = await postJson(`/toggle/stale_replay?enabled=true&target_pid=${target}`);
+      if (!ok) { alert(data && data.detail ? data.detail : "failed to arm toggle"); return; }
+      refreshStaleToggle();
+    }
+
+    async function disarmStaleReplay() {
+      await postJson("/toggle/stale_replay?enabled=false");
+      refreshStaleToggle();
+    }
+
+    async function refreshStaleToggle() {
+      const { data } = await getJson("/toggle/stale_replay");
+      const el = document.getElementById("sr-status");
+      if (data.enabled) {
+        el.textContent = `ARMED — next request for passenger ${data.target_pid} will be served the superseded version ${data.stale_epoch} instead of current.`;
+        el.classList.add("armed");
+      } else {
+        el.textContent = "not armed";
+        el.classList.remove("armed");
+      }
+    }
+
+    async function armForkLog() {
+      const pid = document.getElementById("fk-pid").value;
+      const va = document.getElementById("fk-verifier-a").value.trim();
+      const vb = document.getElementById("fk-verifier-b").value.trim();
+      if (!pid || !va || !vb) return;
+      const { ok, data } = await postJson(
+        `/toggle/fork_log?enabled=true&diverge_pid=${pid}&verifier_a=${encodeURIComponent(va)}&verifier_b=${encodeURIComponent(vb)}`
+      );
+      if (!ok) { alert(data && data.detail ? data.detail : "failed to arm toggle"); return; }
+      refreshForkToggle();
+    }
+
+    async function disarmForkLog() {
+      await postJson("/toggle/fork_log?enabled=false");
+      refreshForkToggle();
+    }
+
+    async function refreshForkToggle() {
+      const { data } = await getJson("/toggle/fork_log");
+      const el = document.getElementById("fk-status");
+      if (data.enabled) {
+        el.textContent = `ARMED — diverging on passenger ${data.diverge_pid}. Verifier '${data.verifier_a}' sees the original branch; verifier '${data.verifier_b}' sees the forked one.`;
+        el.classList.add("armed");
+      } else {
+        el.textContent = "not armed";
+        el.classList.remove("armed");
+      }
+    }
+
+    connectLiveLog("log");
+    initTechnicalToggle("tech-toggle");
+    initTabs("tabs", (target) => {
+      const isRecord = target === "record";
+      const isPrivate = target === "private";
+      const isLog = target === "log";
+      document.getElementById("tech-toggle-wrap").style.display = isLog ? "flex" : "none";
+      document.getElementById("clear-log-btn").style.display = isLog ? "inline-block" : "none";
+      document.getElementById("refresh-record-btn").style.display = isRecord ? "inline-block" : "none";
+      document.getElementById("refresh-private-btn").style.display = isPrivate ? "inline-block" : "none";
+      if (isRecord) refreshRecord();
+      if (isPrivate) refreshPrivate();
+    });
+    refreshStatus();
+    refreshToggles();
+    refreshStaleToggle();
+    refreshForkToggle();
+    setInterval(refreshStatus, 4000);
+    setInterval(refreshToggles, 4000);
+    setInterval(refreshStaleToggle, 4000);
+    setInterval(refreshForkToggle, 4000);
+  </script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Model Owner</title>
+  <link rel="stylesheet" href="/shared/style.css" />
+</head>
+<body>
+  <header>
+    <span class="role-badge role-mo">MODEL OWNER</span>
+    <h1>Holds the trained weights &amp; proving key · runs inference inside the circuit</h1>
+  </header>
+  <main>
+    <div class="panel">
+      <h2>Status</h2>
+      <div class="kv">
+        <div class="k">Approved vk fingerprint</div><div class="v" id="s-vk">…</div>
+      </div>
+      <p style="font-size:12.5px;color:#9ca3af;line-height:1.5">
+        Fetches a passenger's features from the Data Holder, runs inference
+        inside the ZK circuit, and returns a proof plus the prediction — the
+        Querier never sees the raw features or the weights.
+      </p>
+      <button onclick="refreshStatus()">Refresh status</button>
+
+      <div class="attack-box">
+        <h3>Attack toggle — use rogue model (G4)</h3>
+        <p style="font-size:11.5px;color:#6b7486;margin:0 0 8px 0">
+          Arms the <em>next</em> prediction to actually be computed and
+          proved using a different, independently-trained model — while
+          still reporting the approved model's vk fingerprint. One-shot.
+        </p>
+        <button class="danger" onclick="armRogueModel()">Arm</button>
+        <button class="secondary small" onclick="disarmRogueModel()">Disarm</button>
+        <div class="attack-status" id="rm-status">not armed</div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-header-row">
+        <h2>Live log</h2>
+        <div style="display:flex;align-items:center;gap:12px">
+          <label class="inline-toggle"><input type="checkbox" id="tech-toggle" /> Technical view</label>
+          <button class="small secondary" onclick="clearLog()">Clear log</button>
+        </div>
+      </div>
+      <div id="log"></div>
+    </div>
+  </main>
+  <script src="/shared/live_log.js"></script>
+  <script>
+    async function refreshStatus() {
+      const { data } = await getJson("/model_registry");
+      document.getElementById("s-vk").textContent = data.vk_fingerprint.slice(0, 24) + "...";
+    }
+    async function armRogueModel() {
+      await postJson("/toggle/rogue_model?enabled=true");
+      refreshRogueToggle();
+    }
+
+    async function disarmRogueModel() {
+      await postJson("/toggle/rogue_model?enabled=false");
+      refreshRogueToggle();
+    }
+
+    async function refreshRogueToggle() {
+      const { data } = await getJson("/toggle/rogue_model");
+      const el = document.getElementById("rm-status");
+      if (data.enabled) {
+        el.textContent = "ARMED — next prediction will secretly use the rogue model.";
+        el.classList.add("armed");
+      } else {
+        el.textContent = "not armed";
+        el.classList.remove("armed");
+      }
+    }
+
+    connectLiveLog("log");
+    initTechnicalToggle("tech-toggle");
+    refreshStatus();
+    refreshRogueToggle();
+    setInterval(refreshRogueToggle, 4000);
+  </script>
+</body>
+</html>
