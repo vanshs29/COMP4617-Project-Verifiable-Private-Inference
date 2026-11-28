@@ -160,21 +160,6 @@ query" on the diverging passenger, since a real prediction only matches
 one branch's story and would just reject for an unrelated reason), then
 use either Querier's "Compare two verifiers" box to see the split.
 
-### What doesn't get a toggle
-
-Two things in the registry design were deliberately not built as live
-toggles, because there was nothing left to demonstrate:
-
-- **A signed entry that's never added to the log.** There's no code path
-  for this to reach the Querier at all. It only ever reads entries by
-  pulling them straight from the log itself, never from anything handed to
-  it directly, so an unlogged entry just has nowhere to go.
-- **Registering the same data under two different ids.** Nothing in the
-  design ties one id's registration to another's, so this isn't caught by
-  anything here. It's an open limitation, not a closed gap: it rests on
-  the Data Holder being honest about what it registers in the first place,
-  the same assumption the rest of the design already depends on.
-
 ## A note on scope
 
 The equivocation toggle demonstrates the gap itself, and the "Compare two
