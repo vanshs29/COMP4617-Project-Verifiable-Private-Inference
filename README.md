@@ -8,13 +8,10 @@ you can actually try to cheat the system and watch whether the querier
 catches it.
 
 It was built to test a specific claim: that a verifier following a
-particular checklist (fetch the registry entry straight from the log,
-check inclusion and consistency proofs, verify the proof against a pinned
-verifying key, and compare the proof's input commitment to what's
-registered) can catch a model being swapped out, or input data being
-swapped, replayed, or served out of an unlogged history. Rather than just
-arguing this on paper, this prototype lets you flip the switch and watch
-it happen.
+particular checklist can catch a model being swapped out, or input data
+being swapped, replayed, or served out of an unlogged history. Rather than
+just arguing this on paper, this prototype lets you flip the switch and
+watch it happen.
 
 ## What's here
 
