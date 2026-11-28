@@ -27,8 +27,8 @@ page and a live log:
 - **Querier** asks for a prediction and then runs the full verifier
   checklist on the response before accepting it.
 
-Nobody but the Model Owner ever sees the raw features or the weights. The
-Querier only ever sees a prediction, a proof, and a commitment.
+The Querier never sees the raw features or the weights, only a
+prediction, a proof, and a commitment.
 
 ## Setting it up
 
